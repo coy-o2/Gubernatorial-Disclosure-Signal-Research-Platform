@@ -1,26 +1,49 @@
-import { DEFAULT_CONFIG, buildClusters, formatDate, formatMoney, runPointInTimeBacktest } from './src/engine.js';
-import { AS_OF, DISCLOSURES, PRICE_SERIES } from './src/seed-data.js';
+/* Browser-ready bundle. Source modules and tests live in src/. */
+(() => {
+  const DEFAULT_CONFIG = { windowDays: 30, minDistinctFilers: 3, minDistinctStates: 2, minLowerBoundDollars: 100_000, holdingDays: 63, transactionCostBps: 25, maxPositions: 10 };
+  const DAY = 86_400_000;
+  const day = (value) => new Date(`${value}T00:00:00Z`);
+  const formatMoney = (value) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(value);
+  const formatDate = (value) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(day(value));
 
-const inputs = { windowDays: document.querySelector('#window'), minDistinctFilers: document.querySelector('#filers'), minDistinctStates: document.querySelector('#states'), minLowerBoundDollars: document.querySelector('#dollars'), holdingDays: document.querySelector('#hold') };
-const outputs = { windowDays: '#window-out', minDistinctFilers: '#filers-out', minDistinctStates: '#states-out', minLowerBoundDollars: '#dollars-out', holdingDays: '#hold-out' };
-const pct = (value) => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(2)}%`;
+  function buildClusters(disclosures, asOf, suppliedConfig = {}) {
+    const config = { ...DEFAULT_CONFIG, ...suppliedConfig };
+    const cutoff = day(asOf).getTime() - (config.windowDays - 1) * DAY;
+    const candidates = disclosures.filter((record) => record.transaction === 'buy' && day(record.availableAt).getTime() >= cutoff && record.availableAt <= asOf);
+    const byTicker = candidates.reduce((groups, record) => { groups.set(record.ticker, [...(groups.get(record.ticker) ?? []), record]); return groups; }, new Map());
+    return [...byTicker.entries()].map(([ticker, records]) => {
+      const filerMap = new Map();
+      records.forEach((record) => { const current = filerMap.get(record.filerId); if (!current || record.amountLower > current.amountLower || (record.amountLower === current.amountLower && record.availableAt > current.availableAt)) filerMap.set(record.filerId, record); });
+      const representatives = [...filerMap.values()]; const states = new Set(representatives.map((record) => record.state));
+      const lowerBound = representatives.reduce((sum, record) => sum + record.amountLower, 0); const latestAvailable = representatives.map((record) => record.availableAt).sort().at(-1);
+      const score = Math.min(40, representatives.length * 10) + Math.min(20, states.size * 10) + Math.min(25, Math.log10(Math.max(lowerBound, 1)) * 5 - 15) + Math.max(0, 15 - Math.floor((day(asOf) - day(latestAvailable)) / DAY) / 2);
+      return { ticker, filers: representatives.length, states: states.size, lowerBound, latestAvailable, score: Math.round(score), eligible: representatives.length >= config.minDistinctFilers && states.size >= config.minDistinctStates && lowerBound >= config.minLowerBoundDollars };
+    }).sort((a, b) => b.score - a.score || b.lowerBound - a.lowerBound);
+  }
+  function runPointInTimeBacktest(disclosures, priceSeries, suppliedConfig = {}) {
+    const config = { ...DEFAULT_CONFIG, ...suppliedConfig }; const dates = [...new Set(Object.values(priceSeries).flat().map((bar) => bar.date))].sort();
+    const priceOn = new Map(Object.entries(priceSeries).map(([ticker, bars]) => [ticker, new Map(bars.map((bar) => [bar.date, bar.close]))])); const firstPrices = Object.fromEntries(Object.entries(priceSeries).map(([ticker, bars]) => [ticker, bars[0]?.close]));
+    let cash = 100_000; const holdings = new Map(); const scheduled = new Map(); const triggered = new Set(); const curve = [];
+    dates.forEach((currentDate, index) => {
+      const price = (ticker) => priceOn.get(ticker)?.get(currentDate) ?? firstPrices[ticker];
+      for (const [ticker, holding] of holdings) if (index >= holding.exitIndex) { cash += holding.shares * price(ticker) * (1 - config.transactionCostBps / 10_000); holdings.delete(ticker); }
+      (scheduled.get(currentDate) ?? []).forEach((cluster) => { if (holdings.has(cluster.ticker) || !price(cluster.ticker)) return; const allocation = cash / Math.max(1, config.maxPositions - holdings.size); if (allocation < 500) return; const entryPrice = price(cluster.ticker) * (1 + config.transactionCostBps / 10_000); holdings.set(cluster.ticker, { shares: allocation / entryPrice, exitIndex: Math.min(dates.length - 1, index + config.holdingDays) }); cash -= allocation; });
+      const nextDate = dates[index + 1]; buildClusters(disclosures, currentDate, config).filter((cluster) => cluster.eligible && cluster.latestAvailable === currentDate).forEach((cluster) => { const key = `${cluster.ticker}:${cluster.latestAvailable}`; if (nextDate && !triggered.has(key)) { scheduled.set(nextDate, [...(scheduled.get(nextDate) ?? []), cluster]); triggered.add(key); } });
+      const nav = cash + [...holdings.entries()].reduce((sum, [ticker, holding]) => sum + holding.shares * price(ticker), 0); curve.push({ date: currentDate, nav, cash });
+    });
+    const summary = curve.reduce((state, point) => ({ peak: Math.max(state.peak, point.nav), drawdown: Math.min(state.drawdown, point.nav / Math.max(state.peak, point.nav) - 1) }), { peak: 0, drawdown: 0 });
+    return { curve, maxDrawdown: summary.drawdown, finalNav: curve.at(-1)?.nav ?? 100_000 };
+  }
 
-function configFromInputs() { return Object.fromEntries(Object.entries(inputs).map(([key, element]) => [key, Number(element.value)])); }
-function drawChart(curve) {
-  const values = curve.map((point) => point.nav); const min = Math.min(...values); const max = Math.max(...values); const range = Math.max(1, max - min);
-  const points = values.map((value, index) => `${(index / (values.length - 1)) * 760},${238 - ((value - min) / range) * 210}`).join(' ');
-  document.querySelector('#equity-chart').innerHTML = `<defs><linearGradient id="fill" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#20ad81" stop-opacity=".22"/><stop offset="1" stop-color="#20ad81" stop-opacity="0"/></linearGradient></defs><path class="gridline" d="M0 18H760M0 125H760M0 232H760"/><polyline points="${points} 760,250 0,250" fill="url(#fill)"/><polyline points="${points}" fill="none" stroke="#159269" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
-  document.querySelector('#top-label').textContent = formatMoney(max); document.querySelector('#mid-label').textContent = formatMoney((max + min) / 2); document.querySelector('#bottom-label').textContent = formatMoney(min);
-  document.querySelector('#first-date').textContent = formatDate(curve[0].date); document.querySelector('#last-date').textContent = formatDate(curve.at(-1).date);
-}
-function render() {
-  const config = { ...DEFAULT_CONFIG, ...configFromInputs() };
-  Object.entries(inputs).forEach(([key, input]) => { const value = Number(input.value); document.querySelector(outputs[key]).textContent = key === 'minLowerBoundDollars' ? formatMoney(value) : key === 'windowDays' ? `${value} days` : key === 'holdingDays' ? `${value} sessions` : value; });
-  const clusters = buildClusters(DISCLOSURES, AS_OF, config); const eligible = clusters.filter((cluster) => cluster.eligible); const result = runPointInTimeBacktest(DISCLOSURES, PRICE_SERIES, config); const totalReturn = result.finalNav / 100_000 - 1; const last = result.curve.at(-1);
-  document.querySelector('#nav').textContent = formatMoney(result.finalNav); document.querySelector('#total-return').textContent = `${pct(totalReturn)} simulated total return`; document.querySelector('#total-return').className = totalReturn >= 0 ? 'positive' : '';
-  document.querySelector('#signal-count').textContent = eligible.length; document.querySelector('#signal-detail').textContent = `${clusters.length} tickers observed in window`; document.querySelector('#drawdown').textContent = pct(result.maxDrawdown); document.querySelector('#cash').textContent = pct(last.cash / last.nav);
-  document.querySelector('#rule-text').textContent = `≥ ${config.minDistinctFilers} officials · ≥ ${config.minDistinctStates} states · ${formatMoney(config.minLowerBoundDollars)}`;
-  document.querySelector('#signals-table').innerHTML = clusters.map((cluster) => `<tr><td>${cluster.ticker}</td><td>${cluster.filers}</td><td>${cluster.states}</td><td>${formatMoney(cluster.lowerBound)}</td><td>${formatDate(cluster.latestAvailable)}</td><td class="good">${cluster.score}</td><td><span class="badge ${cluster.eligible ? '' : 'watch'}">${cluster.eligible ? 'ELIGIBLE' : 'WATCH'}</span></td></tr>`).join('');
-  drawChart(result.curve);
-}
-document.querySelector('#as-of').textContent = formatDate(AS_OF); Object.values(inputs).forEach((input) => input.addEventListener('input', render)); document.querySelector('#run').addEventListener('click', render); render();
+  const AS_OF = '2026-08-27';
+  const DISCLOSURES = [['a1','AXON','CA','2026-05-11',25000],['a2','AXON','TX','2026-05-15',50000],['a3','AXON','VA','2026-05-19',50000],['b1','NOVA','NY','2026-06-08',15000],['b2','NOVA','CO','2026-06-13',25000],['b3','NOVA','IL','2026-06-17',75000],['c1','CEDAR','FL','2026-06-29',50000],['c2','CEDAR','WA','2026-07-03',50000],['c3','CEDAR','MI','2026-07-07',25000],['d1','TERRA','OH','2026-07-20',25000],['d2','TERRA','AZ','2026-07-25',25000],['d3','TERRA','PA','2026-07-28',50000],['e1','NOVA','NY','2026-08-03',100000],['e2','NOVA','CO','2026-08-08',50000],['e3','NOVA','IL','2026-08-13',50000],['f1','BIRCH','OR','2026-08-08',25000],['f2','BIRCH','MA','2026-08-14',25000]].map(([filerId,ticker,state,availableAt,amountLower],index) => ({ id:`seed-${index + 1}`,filerId,ticker,state,availableAt,amountLower,transaction:'buy' }));
+  const seeds = { AXON:108, NOVA:72, CEDAR:46, TERRA:88, BIRCH:62 }; const drift = { AXON:.003, NOVA:.0007, CEDAR:.0014, TERRA:.0002, BIRCH:-.0005 };
+  const PRICE_SERIES = Object.fromEntries(Object.entries(seeds).map(([ticker,start]) => { let price = start; let sequence = ticker.charCodeAt(0); const bars = []; for (let time = Date.parse('2026-04-01T00:00:00Z'); time <= Date.parse(`${AS_OF}T00:00:00Z`); time += DAY) { const date = new Date(time); if (date.getUTCDay() === 0 || date.getUTCDay() === 6) continue; sequence = (sequence * 1664525 + 1013904223) >>> 0; price *= 1 + drift[ticker] + ((sequence / 2 ** 32) - .5) * .018; bars.push({ date: date.toISOString().slice(0,10), close: Number(price.toFixed(2)) }); } return [ticker,bars]; }));
+
+  const inputs = { windowDays: document.querySelector('#window'), minDistinctFilers: document.querySelector('#filers'), minDistinctStates: document.querySelector('#states'), minLowerBoundDollars: document.querySelector('#dollars'), holdingDays: document.querySelector('#hold') };
+  const outputs = { windowDays:'#window-out', minDistinctFilers:'#filers-out', minDistinctStates:'#states-out', minLowerBoundDollars:'#dollars-out', holdingDays:'#hold-out' }; const pct = (value) => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(2)}%`;
+  const configFromInputs = () => Object.fromEntries(Object.entries(inputs).map(([key,element]) => [key,Number(element.value)]));
+  function drawChart(curve) { const values = curve.map((point) => point.nav); const min = Math.min(...values); const max = Math.max(...values); const range = Math.max(1,max - min); const points = values.map((value,index) => `${(index / (values.length - 1)) * 760},${238 - ((value - min) / range) * 210}`).join(' '); document.querySelector('#equity-chart').innerHTML = `<defs><linearGradient id="fill" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#20ad81" stop-opacity=".22"/><stop offset="1" stop-color="#20ad81" stop-opacity="0"/></linearGradient></defs><path class="gridline" d="M0 18H760M0 125H760M0 232H760"/><polyline points="${points} 760,250 0,250" fill="url(#fill)"/><polyline points="${points}" fill="none" stroke="#159269" stroke-width="3" vector-effect="non-scaling-stroke"/>`; document.querySelector('#top-label').textContent = formatMoney(max); document.querySelector('#mid-label').textContent = formatMoney((max + min) / 2); document.querySelector('#bottom-label').textContent = formatMoney(min); document.querySelector('#first-date').textContent = formatDate(curve[0].date); document.querySelector('#last-date').textContent = formatDate(curve.at(-1).date); }
+  function render(ran = false) { const config = { ...DEFAULT_CONFIG, ...configFromInputs() }; Object.entries(inputs).forEach(([key,input]) => { const value = Number(input.value); document.querySelector(outputs[key]).textContent = key === 'minLowerBoundDollars' ? formatMoney(value) : key === 'windowDays' ? `${value} days` : key === 'holdingDays' ? `${value} sessions` : value; }); const clusters = buildClusters(DISCLOSURES,AS_OF,config); const eligible = clusters.filter((cluster) => cluster.eligible); const result = runPointInTimeBacktest(DISCLOSURES,PRICE_SERIES,config); const totalReturn = result.finalNav / 100_000 - 1; const last = result.curve.at(-1); document.querySelector('#nav').textContent = formatMoney(result.finalNav); document.querySelector('#total-return').textContent = `${pct(totalReturn)} simulated total return`; document.querySelector('#total-return').className = totalReturn >= 0 ? 'positive' : ''; document.querySelector('#signal-count').textContent = eligible.length; document.querySelector('#signal-detail').textContent = `${clusters.length} tickers observed in window`; document.querySelector('#drawdown').textContent = pct(result.maxDrawdown); document.querySelector('#cash').textContent = pct(last.cash / last.nav); document.querySelector('#rule-text').textContent = `≥ ${config.minDistinctFilers} officials · ≥ ${config.minDistinctStates} states · ${formatMoney(config.minLowerBoundDollars)}`; document.querySelector('#signals-table').innerHTML = clusters.map((cluster) => `<tr><td>${cluster.ticker}</td><td>${cluster.filers}</td><td>${cluster.states}</td><td>${formatMoney(cluster.lowerBound)}</td><td>${formatDate(cluster.latestAvailable)}</td><td class="good">${cluster.score}</td><td><span class="badge ${cluster.eligible ? '' : 'watch'}">${cluster.eligible ? 'ELIGIBLE' : 'WATCH'}</span></td></tr>`).join(''); drawChart(result.curve); document.querySelector('#simulation-status').textContent = ran ? `Simulation complete · ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Parameters changed — run simulation.'; }
+  document.querySelector('#as-of').textContent = formatDate(AS_OF); Object.values(inputs).forEach((input) => input.addEventListener('input', () => render(false))); document.querySelector('#run').addEventListener('click', () => render(true)); render(true);
+})();

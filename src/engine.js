@@ -27,7 +27,10 @@ export function buildClusters(disclosures, asOf, suppliedConfig = {}) {
   const config = { ...DEFAULT_CONFIG, ...suppliedConfig };
   const cutoff = day(asOf).getTime() - (config.windowDays - 1) * DAY;
   const candidates = disclosures.filter((record) => record.transaction === 'buy' && day(record.availableAt).getTime() >= cutoff && record.availableAt <= asOf);
-  const byTicker = Map.groupBy(candidates, (record) => record.ticker);
+  const byTicker = candidates.reduce((groups, record) => {
+    groups.set(record.ticker, [...(groups.get(record.ticker) ?? []), record]);
+    return groups;
+  }, new Map());
 
   return [...byTicker.entries()].map(([ticker, records]) => {
     const representatives = representativeTrades(records);
