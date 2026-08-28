@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Capitol Signal Research Lab</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <aside class="sidebar">
+      <a class="brand" href="#top"><span class="brand-mark">C</span>capitol<span>signal</span></a>
+      <p class="product-label">Research lab</p>
+      <nav>
+        <a class="active" href="#dashboard">⌁ <span>Dashboard</span></a>
+        <a href="#signals">◌ <span>Signals</span></a>
+        <a href="#method">◇ <span>Method</span></a>
+        <a href="#provenance">□ <span>Provenance</span></a>
+      </nav>
+      <div class="sidebar-foot"><span class="pulse"></span> Point-in-time simulation<br /><small>No brokerage connection</small></div>
+    </aside>
+    <main id="top">
+      <header>
+        <div><p class="eyebrow">Congressional disclosure research</p><h1>Signals with an<br /><em>audit trail.</em></h1></div>
+        <div class="status"><span class="pill">SYNTHETIC SEED DATA</span><p>As of <b id="as-of"></b></p></div>
+      </header>
+      <section class="notice"><b>RESEARCH ONLY</b><span>This prototype models public disclosures after they become available. It is not investment advice, evidence of insider trading, or a trading system.</span></section>
+      <section class="metrics" id="dashboard">
+        <article><p>Simulated NAV</p><h2 id="nav">—</h2><span id="total-return">—</span></article>
+        <article><p>Eligible signals</p><h2 id="signal-count">—</h2><span id="signal-detail">—</span></article>
+        <article><p>Max drawdown</p><h2 id="drawdown">—</h2><span>Net of modeled costs</span></article>
+        <article><p>Cash allocation</p><h2 id="cash">—</h2><span>Long-only simulation</span></article>
+      </section>
+      <section class="grid">
+        <article class="panel chart-panel">
+          <div class="panel-head"><div><p class="eyebrow">Backtest</p><h3>Point-in-time equity curve</h3></div><span class="mini-note">next-session execution · 25 bps / side</span></div>
+          <div class="chart-wrap"><div class="chart-labels"><span id="top-label"></span><span id="mid-label"></span><span id="bottom-label"></span></div><svg id="equity-chart" viewBox="0 0 760 250" preserveAspectRatio="none" aria-label="Backtest equity curve"></svg></div>
+          <div class="chart-dates"><span id="first-date"></span><span id="last-date"></span></div>
+        </article>
+        <article class="panel controls" id="method">
+          <p class="eyebrow">Hypothesis parameters</p><h3>Cluster definition</h3>
+          <label>Lookback window <output id="window-out"></output><input id="window" type="range" min="14" max="60" step="1" value="30" /></label>
+          <label>Distinct officials <output id="filers-out"></output><input id="filers" type="range" min="2" max="6" step="1" value="3" /></label>
+          <label>Distinct states <output id="states-out"></output><input id="states" type="range" min="1" max="4" step="1" value="2" /></label>
+          <label>Minimum lower-bound dollars <output id="dollars-out"></output><input id="dollars" type="range" min="25000" max="250000" step="25000" value="100000" /></label>
+          <label>Holding period <output id="hold-out"></output><input id="hold" type="range" min="21" max="126" step="21" value="63" /></label>
+          <button class="primary" id="run">Run simulation</button>
+        </article>
+      </section>
+      <section class="panel table-panel" id="signals">
+        <div class="panel-head"><div><p class="eyebrow">Research output</p><h3>Current clustered disclosures</h3></div><span class="mini-note" id="rule-text"></span></div>
+        <div class="table-scroll"><table><thead><tr><th>Ticker</th><th>Unique officials</th><th>States</th><th>Lower-bound value</th><th>Latest available</th><th>Score</th><th>Status</th></tr></thead><tbody id="signals-table"></tbody></table></div>
+      </section>
+      <section class="lower-grid" id="provenance">
+        <article class="panel"><p class="eyebrow">Point-in-time rule</p><h3>No hindsight in the engine</h3><ol><li>Store the actual trade date separately from the public availability timestamp.</li><li>Generate a cluster only from records available on that date.</li><li>Enter at the following market session, then apply 25 bps on entry and exit.</li><li>Use reported lower-bound ranges, not invented exact dollar amounts.</li></ol></article>
+        <article class="panel"><p class="eyebrow">Source contract</p><h3>Ready for governed ingestion</h3><p>Seed data is fictional and exists only to test the engine. A production adapter must store source URL, retrieval time, filing identifier, raw payload hash, and parsing version before any record can affect a signal.</p><a href="docs/DATA-SOURCES.md">Read the data-source policy →</a></article>
+      </section>
+      <p class="footer">Capitol Signal Research Lab · Sample data only · See <a href="docs/METHODOLOGY.md">methodology</a> and <a href="README.md">setup instructions</a>.</p>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
