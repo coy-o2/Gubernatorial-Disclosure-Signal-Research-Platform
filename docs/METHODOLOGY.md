@@ -14,6 +14,10 @@ The score rewards unique officials, state diversity, lower-bound value, and rece
 
 The engine scans market sessions chronologically. An eligible cluster enters on the following session, pays 25 basis points on entry and exit, and holds for the configured number of sessions. A production backtest must also include delistings, splits, dividends, realistic price data, and a benchmark.
 
+## Long-SPY / short-sale-cluster overlay
+
+The hedged variant keeps a long SPY sleeve and opens short positions only for eligible **sale** clusters. It estimates each active short's rolling beta to SPY, then sets the SPY weight to `targetNetBeta + shortBasketBeta`. The initial model uses 25% short gross exposure, a +0.35 net-beta target, 3% annualized borrow, and a five-name maximum short basket. These are conservative research assumptions, not executable trading instructions.
+
 ## Validation plan
 
 1. Lock a baseline before examining results.

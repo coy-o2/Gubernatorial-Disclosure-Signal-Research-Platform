@@ -7,13 +7,14 @@ export const DISCLOSURES = [
   ['d1','TERRA','OH','2026-07-20',25000],['d2','TERRA','AZ','2026-07-25',25000],['d3','TERRA','PA','2026-07-28',50000],
   ['e1','NOVA','NY','2026-08-03',100000],['e2','NOVA','CO','2026-08-08',50000],['e3','NOVA','IL','2026-08-13',50000],
   ['f1','BIRCH','OR','2026-08-08',25000],['f2','BIRCH','MA','2026-08-14',25000],
-].map(([filerId, ticker, state, availableAt, amountLower], index) => ({
+  ['s1','TERRA','OH','2026-08-01',50000,'sell'],['s2','TERRA','AZ','2026-08-07',50000,'sell'],['s3','TERRA','PA','2026-08-12',50000,'sell'],
+].map(([filerId, ticker, state, availableAt, amountLower, transaction = 'buy'], index) => ({
   id: `seed-${index + 1}`, filerId, ticker, state, availableAt, amountLower, amountUpper: amountLower * 3,
-  transaction: 'buy', executedAt: availableAt, sourceUrl: 'seed://fictional', retrievedAt: AS_OF,
+  transaction, executedAt: availableAt, sourceUrl: 'seed://fictional', retrievedAt: AS_OF,
 }));
 
-const seeds = { AXON: 108, NOVA: 72, CEDAR: 46, TERRA: 88, BIRCH: 62 };
-const dailyDrift = { AXON: .003, NOVA: .0007, CEDAR: .0014, TERRA: .0002, BIRCH: -.0005 };
+const seeds = { SPY: 520, AXON: 108, NOVA: 72, CEDAR: 46, TERRA: 88, BIRCH: 62 };
+const dailyDrift = { SPY: .0005, AXON: .003, NOVA: .0007, CEDAR: .0014, TERRA: .0002, BIRCH: -.0005 };
 export const PRICE_SERIES = Object.fromEntries(Object.entries(seeds).map(([ticker, start]) => {
   let price = start;
   let sequence = ticker.charCodeAt(0);

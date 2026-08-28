@@ -5,6 +5,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   minLowerBoundDollars: 100_000,
   holdingDays: 63,
   transactionCostBps: 25,
+  shortGross: 0.25,
+  targetNetBeta: 0.35,
+  annualBorrowRate: 0.03,
   maxPositions: 10,
 });
 
@@ -23,10 +26,10 @@ function representativeTrades(records) {
   return [...byFiler.values()];
 }
 
-export function buildClusters(disclosures, asOf, suppliedConfig = {}) {
+export function buildClusters(disclosures, asOf, suppliedConfig = {}, direction = 'buy') {
   const config = { ...DEFAULT_CONFIG, ...suppliedConfig };
   const cutoff = day(asOf).getTime() - (config.windowDays - 1) * DAY;
-  const candidates = disclosures.filter((record) => record.transaction === 'buy' && day(record.availableAt).getTime() >= cutoff && record.availableAt <= asOf);
+  const candidates = disclosures.filter((record) => record.transaction === direction && day(record.availableAt).getTime() >= cutoff && record.availableAt <= asOf);
   const byTicker = candidates.reduce((groups, record) => {
     groups.set(record.ticker, [...(groups.get(record.ticker) ?? []), record]);
     return groups;
@@ -39,8 +42,60 @@ export function buildClusters(disclosures, asOf, suppliedConfig = {}) {
     const latestAvailable = representatives.map((record) => record.availableAt).sort().at(-1);
     const score = Math.min(40, representatives.length * 10) + Math.min(20, states.size * 10) + Math.min(25, Math.log10(Math.max(lowerBound, 1)) * 5 - 15) + Math.max(0, 15 - Math.floor((day(asOf) - day(latestAvailable)) / DAY) / 2);
     const eligible = representatives.length >= config.minDistinctFilers && states.size >= config.minDistinctStates && lowerBound >= config.minLowerBoundDollars;
-    return { ticker, records, representatives, filers: representatives.length, states: states.size, lowerBound, latestAvailable, score: Math.round(score), eligible };
+    return { ticker, direction, records, representatives, filers: representatives.length, states: states.size, lowerBound, latestAvailable, score: Math.round(score), eligible };
   }).sort((a, b) => b.score - a.score || b.lowerBound - a.lowerBound);
+}
+
+function returnAt(bars, index) {
+  return index > 0 && bars[index - 1]?.close ? bars[index].close / bars[index - 1].close - 1 : 0;
+}
+
+function rollingBeta(stockBars, marketBars, index, window = 20) {
+  const start = Math.max(1, index - window + 1);
+  const market = []; const stock = [];
+  for (let cursor = start; cursor <= index; cursor += 1) {
+    market.push(returnAt(marketBars, cursor)); stock.push(returnAt(stockBars, cursor));
+  }
+  const marketMean = market.reduce((sum, value) => sum + value, 0) / market.length;
+  const stockMean = stock.reduce((sum, value) => sum + value, 0) / stock.length;
+  const covariance = market.reduce((sum, value, cursor) => sum + (value - marketMean) * (stock[cursor] - stockMean), 0);
+  const variance = market.reduce((sum, value) => sum + (value - marketMean) ** 2, 0);
+  return variance ? Math.min(1.8, Math.max(0.5, covariance / variance)) : 1;
+}
+
+export function runHedgedBacktest(disclosures, priceSeries, suppliedConfig = {}) {
+  const config = { ...DEFAULT_CONFIG, ...suppliedConfig };
+  const marketBars = priceSeries.SPY;
+  if (!marketBars) throw new Error('SPY price series is required for the hedged backtest.');
+  let hedgedNav = 100_000; let spyNav = 100_000;
+  const activeShorts = new Map(); const scheduled = new Map(); const triggered = new Set(); const curve = [];
+  for (let index = 1; index < marketBars.length; index += 1) {
+    const currentDate = marketBars[index].date;
+    for (const [ticker, position] of activeShorts) if (index >= position.exitIndex) activeShorts.delete(ticker);
+    for (const cluster of scheduled.get(currentDate) ?? []) {
+      if (activeShorts.has(cluster.ticker) || !priceSeries[cluster.ticker]) continue;
+      activeShorts.set(cluster.ticker, { weight: config.shortGross / config.maxPositions, beta: rollingBeta(priceSeries[cluster.ticker], marketBars, index), exitIndex: Math.min(marketBars.length - 1, index + config.holdingDays) });
+      hedgedNav *= 1 - (config.shortGross / config.maxPositions) * config.transactionCostBps / 10_000;
+    }
+    const saleClusters = buildClusters(disclosures, currentDate, config, 'sell');
+    const nextDate = marketBars[index + 1]?.date;
+    for (const cluster of saleClusters.filter((item) => item.eligible && item.latestAvailable === currentDate)) {
+      const key = `${cluster.ticker}:${cluster.latestAvailable}`;
+      if (nextDate && !triggered.has(key)) { scheduled.set(nextDate, [...(scheduled.get(nextDate) ?? []), cluster]); triggered.add(key); }
+    }
+    const active = [...activeShorts.entries()];
+    const shortGross = active.reduce((sum, [, position]) => sum + position.weight, 0);
+    const shortBeta = active.reduce((sum, [, position]) => sum + position.weight * position.beta, 0);
+    const spyWeight = Math.min(1, config.targetNetBeta + shortBeta);
+    const marketReturn = returnAt(marketBars, index);
+    const shortReturn = active.reduce((sum, [ticker, position]) => sum + position.weight * returnAt(priceSeries[ticker], index), 0);
+    const borrowCost = shortGross * config.annualBorrowRate / 252;
+    hedgedNav *= 1 + spyWeight * marketReturn - shortReturn - borrowCost;
+    spyNav *= 1 + marketReturn;
+    curve.push({ date: currentDate, nav: hedgedNav, spyNav, shortGross, spyWeight });
+  }
+  const maxDrawdown = curve.reduce((state, point) => ({ peak: Math.max(state.peak, point.nav), drawdown: Math.min(state.drawdown, point.nav / Math.max(state.peak, point.nav) - 1) }), { peak: 0, drawdown: 0 }).drawdown;
+  return { curve, finalNav: hedgedNav, spyNav, maxDrawdown };
 }
 
 export function buildPortfolio(clusters, suppliedConfig = {}) {

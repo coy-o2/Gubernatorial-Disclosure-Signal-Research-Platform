@@ -4,7 +4,7 @@ A browser-based, point-in-time research prototype for studying **public congress
 
 ## What works now
 
-- Configurable disclosure-cluster engine and point-in-time simulator.
+- Configurable buy and sale disclosure clusters, plus a beta-adjusted long-SPY / short-sale-cluster simulator.
 - Next-session execution with modeled transaction costs.
 - Unit tests for official-level deduplication and eligibility.
 - Audit-oriented disclosure schema, source policy, and methodology.
